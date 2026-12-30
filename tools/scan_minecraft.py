@@ -127,6 +127,27 @@ def find_direct_callers(data, loads, target_va):
                 callers.append((off, pc, insn))
     return callers
 
+def index_direct_callers(data, loads):
+    """Index all ARM64 BL targets in one pass instead of rescanning the ELF per target."""
+    index = {}
+    for p_offset, p_vaddr, p_filesz, _, flags in loads:
+        if not (flags & 1):
+            continue
+        start = (p_offset + 3) & ~3
+        end = min(p_offset + p_filesz, len(data)) & ~3
+        for off in range(start, end, 4):
+            insn = struct.unpack_from("<I", data, off)[0]
+            if (insn & 0xFC000000) != 0x94000000:
+                continue
+            imm26 = insn & 0x03FFFFFF
+            if imm26 & 0x02000000:
+                imm26 -= 0x04000000
+            pc = p_vaddr + (off - p_offset)
+            target = pc + (imm26 << 2)
+            index.setdefault(target, []).append((off, pc, insn))
+    return index
+
+
 def print_call_context(data, loads, file_offset, radius=8):
     """Print raw ARM64 words around a direct BL call site for offline review."""
     start = max(0, file_offset - radius * 4)
@@ -219,7 +240,7 @@ def main():
                 target, _ = offset_to_va(x, elf["loads"])
                 if target is None:
                     continue
-                callers = find_direct_callers(data, elf["loads"], target)
+                callers = caller_index.get(target, [])
                 print(f"  Direct BL callers: {len(callers)}")
                 for off, pc, insn in callers[:12]:
                     print(f"    caller VA=0x{pc:X} instruction={insn:08X}")
@@ -232,7 +253,7 @@ def main():
                 if va is not None:
                     candidate_vas.append(va - 32 if name == "BlockGraphicsForBlock" else va)
             for target in candidate_vas:
-                callers = find_direct_callers(data, elf["loads"], target)
+                callers = caller_index.get(target, [])
                 print(f"  Direct BL callers of candidate VA=0x{target:X}: {len(callers)}")
                 for off, pc, insn in callers[:30]:
                     print(f"    caller file=0x{off:X} VA=0x{pc:X} instruction={insn:08X}")
