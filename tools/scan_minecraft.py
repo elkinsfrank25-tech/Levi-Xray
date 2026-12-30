@@ -214,6 +214,15 @@ def main():
                         label = f"VA=0x{addr:X}" if addr is not None else "VA=?"
                         print(f"  {marker} file=0x{off:X} {label}  {word:08X}")
         print(f"{name}: " + "; ".join(details))
+        if name.startswith("BlockTessellatorTessellateFace") and elf and "loads" in elf and elf["machine"] == 183:
+            for x in hits:
+                target, _ = offset_to_va(x, elf["loads"])
+                if target is None:
+                    continue
+                callers = find_direct_callers(data, elf["loads"], target)
+                print(f"  Direct BL callers: {len(callers)}")
+                for off, pc, insn in callers[:12]:
+                    print(f"    caller VA=0x{pc:X} instruction={insn:08X}")
         if name in ("RenderChunkCoordinatorSetAllDirty", "BlockTessellatorTessellateBlockInWorld", "RenderChunkBuilderBuild", "BlockGraphicsForBlock", "RenderChunkGeometryBuild") and elf and "loads" in elf and elf["machine"] == 183:
             # BlockGraphicsForBlock's reference signature intentionally points
             # 32 bytes after its prologue; report its adjusted candidate entry.
