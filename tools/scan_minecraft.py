@@ -6,6 +6,11 @@ import sys
 import zipfile
 from pathlib import Path
 
+try:
+    from capstone import Cs, CS_ARCH_ARM64, CS_MODE_LITTLE_ENDIAN
+except ImportError:
+    Cs = None
+
 PATTERNS = {
     "RenderChunkCoordinatorSetAllDirty": "? ? ? D1 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? 91 48 D0 3B D5 F4 03 02 2A F3 03 00 AA ? ? ? F9",
     "BlockTessellatorTessellateBlockInWorld": "? ? ? D5 F9 03 05 AA F4 03 04 AA 68 16 40 F9 FB 03 03 AA F5 03 00 AA F6 03 02 2A F7 03 01 2A",
@@ -130,6 +135,27 @@ def print_call_context(data, loads, file_offset, radius=8):
         print(f"      {marker} file=0x{off:X} {label} {word:08X}")
 
 
+def print_disassembly_context(data, loads, file_offset, radius=20):
+    """Decode a small ARM64 window around a call site with Capstone."""
+    if Cs is None:
+        return
+    va, flags = offset_to_va(file_offset, loads)
+    if va is None or not (flags & 1):
+        return
+    start = max(0, file_offset - radius * 4)
+    start += (file_offset - start) % 4
+    end = min(len(data), file_offset + (radius + 1) * 4)
+    end -= (end - start) % 4
+    code_va, _ = offset_to_va(start, loads)
+    if code_va is None:
+        return
+    decoder = Cs(CS_ARCH_ARM64, CS_MODE_LITTLE_ENDIAN)
+    print("      Disassembled ARM64 context (Capstone):")
+    for insn in decoder.disasm(data[start:end], code_va):
+        marker = ">>" if insn.address == va else "  "
+        print(f"      {marker} 0x{insn.address:X}: {insn.mnemonic:<8} {insn.op_str}")
+
+
 def main():
     if len(sys.argv) != 2:
         print("Usage: python scan_minecraft.py ~/levi-xray/arm64.apk")
@@ -200,10 +226,13 @@ def main():
                 focused = [(off, pc, insn) for off, pc, insn in callers
                            if 0x9F00000 <= pc <= 0xA000000]
                 if focused:
+                    if Cs is None:
+                        print("  DISASSEMBLY: Capstone not installed; run: python -m pip install capstone")
                     print(f"  Focused caller contexts in 0x9F00000-0xA000000: {len(focused)}")
                     for off, pc, insn in focused[:12]:
                         print(f"    CALL SITE VA=0x{pc:X}")
                         print_call_context(data, elf["loads"], off)
+                        print_disassembly_context(data, elf["loads"], off)
     print()
     print("Send only this text report. Do NOT upload or share the APK/library.")
     print("File offsets/ELF virtual addresses are leads, not validated hook targets.")
