@@ -116,6 +116,20 @@ def find_direct_callers(data, loads, target_va):
                 callers.append((off, pc, insn))
     return callers
 
+def print_call_context(data, loads, file_offset, radius=8):
+    """Print raw ARM64 words around a direct BL call site for offline review."""
+    start = max(0, file_offset - radius * 4)
+    start += (file_offset - start) % 4
+    end = min(len(data), file_offset + (radius + 1) * 4)
+    end -= (end - start) % 4
+    for off in range(start, end, 4):
+        word = struct.unpack_from("<I", data, off)[0]
+        va, _ = offset_to_va(off, loads)
+        label = f"VA=0x{va:X}" if va is not None else "VA=?"
+        marker = ">>" if off == file_offset else "  "
+        print(f"      {marker} file=0x{off:X} {label} {word:08X}")
+
+
 def main():
     if len(sys.argv) != 2:
         print("Usage: python scan_minecraft.py ~/levi-xray/arm64.apk")
@@ -181,6 +195,15 @@ def main():
                 print(f"  Direct BL callers of candidate VA=0x{target:X}: {len(callers)}")
                 for off, pc, insn in callers[:30]:
                     print(f"    caller file=0x{off:X} VA=0x{pc:X} instruction={insn:08X}")
+                # Show nearby instructions for callers in the render-code address
+                # neighborhood; this helps distinguish render paths from unrelated uses.
+                focused = [(off, pc, insn) for off, pc, insn in callers
+                           if 0x9F00000 <= pc <= 0xA000000]
+                if focused:
+                    print(f"  Focused caller contexts in 0x9F00000-0xA000000: {len(focused)}")
+                    for off, pc, insn in focused[:12]:
+                        print(f"    CALL SITE VA=0x{pc:X}")
+                        print_call_context(data, elf["loads"], off)
     print()
     print("Send only this text report. Do NOT upload or share the APK/library.")
     print("File offsets/ELF virtual addresses are leads, not validated hook targets.")
