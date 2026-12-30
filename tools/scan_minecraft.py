@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""Local signature check for Levi-Xray. No game files are uploaded or modified."""
+"""Local Levi-Xray signature and ELF mapper. Never uploads or modifies game files."""
 import hashlib
+import struct
 import sys
 import zipfile
 from pathlib import Path
 
-# BedrockTools reference patterns. A match is only a lead, NOT proof that an
-# offset is safe/compatible with the installed Minecraft build.
 PATTERNS = {
     "RenderChunkCoordinatorSetAllDirty": "? ? ? D1 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? 91 48 D0 3B D5 F4 03 02 2A F3 03 00 AA ? ? ? F9",
     "BlockTessellatorTessellateBlockInWorld": "? ? ? D5 F9 03 05 AA F4 03 04 AA 68 16 40 F9 FB 03 03 AA F5 03 00 AA F6 03 02 2A F7 03 01 2A",
@@ -23,19 +22,14 @@ def read_binary(path):
                           if n.endswith("/lib/arm64-v8a/libminecraftpe.so")
                           or n == "lib/arm64-v8a/libminecraftpe.so"]
             if not candidates:
-                raise RuntimeError("No ARM64 libminecraftpe.so found inside this APK. Try the arm64 split APK.")
+                raise RuntimeError("No ARM64 libminecraftpe.so found inside this APK. Use the arm64 split APK.")
             name = candidates[0]
-            data = z.read(name)
-            return data, f"{p.name}!/{name}"
+            return z.read(name), f"{p.name}!/{name}"
     return p.read_bytes(), str(p)
 
 def find_all(data, pattern):
-    tokens = pattern.split()
-    values = [None if t == "?" else int(t, 16) for t in tokens]
-    # Search using the longest fixed-byte run first; this is much faster
-    # than checking every possible byte offset in a large game library.
-    runs = []
-    i = 0
+    values = [None if t == "?" else int(t, 16) for t in pattern.split()]
+    runs, i = [], 0
     while i < len(values):
         if values[i] is None:
             i += 1
@@ -48,25 +42,63 @@ def find_all(data, pattern):
     if not runs:
         return []
     _, anchor_offset, anchor = max(runs)
-    hits = []
-    pos = 0
-    width = len(values)
+    hits, pos, width = [], 0, len(values)
     while len(hits) < 20:
         found = data.find(anchor, pos)
         if found < 0:
             break
         start = found - anchor_offset
         pos = found + 1
-        if start < 0 or start + width > len(data):
-            continue
-        if all(v is None or data[start+k] == v for k, v in enumerate(values)):
-            hits.append(start)
+        if start >= 0 and start + width <= len(data):
+            if all(v is None or data[start+k] == v for k, v in enumerate(values)):
+                hits.append(start)
     return hits
+
+def parse_elf(data):
+    if len(data) < 64 or data[:4] != b"\x7fELF":
+        return None
+    if data[4] != 2 or data[5] != 1:
+        return {"error": "Not a 64-bit little-endian ELF"}
+    machine = struct.unpack_from("<H", data, 18)[0]
+    phoff = struct.unpack_from("<Q", data, 32)[0]
+    phentsize, phnum = struct.unpack_from("<HH", data, 54)
+    if phentsize < 56 or phoff + phentsize * phnum > len(data):
+        return {"error": "Invalid ELF program-header table"}
+    loads, notes = [], []
+    for i in range(phnum):
+        off = phoff + i * phentsize
+        p_type, p_flags, p_offset, p_vaddr, _, p_filesz, p_memsz, _ = struct.unpack_from("<IIQQQQQQ", data, off)
+        item = (p_offset, p_vaddr, p_filesz, p_memsz, p_flags)
+        if p_type == 1:
+            loads.append(item)
+        elif p_type == 4:
+            notes.append((p_offset, p_filesz))
+    build_id = None
+    for off, size in notes:
+        end, cur = min(off + size, len(data)), off
+        while cur + 12 <= end:
+            namesz, descsz, ntype = struct.unpack_from("<III", data, cur)
+            cur += 12
+            name = data[cur:cur + namesz]
+            cur = (cur + namesz + 3) & ~3
+            desc = data[cur:cur + descsz]
+            cur = (cur + descsz + 3) & ~3
+            if name.rstrip(b"\0") == b"GNU" and ntype == 3:
+                build_id = desc.hex()
+                break
+        if build_id:
+            break
+    return {"machine": machine, "loads": loads, "build_id": build_id}
+
+def offset_to_va(offset, loads):
+    for p_offset, p_vaddr, p_filesz, _, flags in loads:
+        if p_offset <= offset < p_offset + p_filesz:
+            return p_vaddr + offset - p_offset, flags
+    return None, None
 
 def main():
     if len(sys.argv) != 2:
-        print("Usage: python scan_minecraft.py /path/to/base.apk")
-        print("   or: python scan_minecraft.py /path/to/libminecraftpe.so")
+        print("Usage: python scan_minecraft.py ~/levi-xray/arm64.apk")
         return 2
     try:
         data, source = read_binary(sys.argv[1])
@@ -76,14 +108,34 @@ def main():
     print("SOURCE:", source)
     print("SIZE:", len(data))
     print("SHA256:", hashlib.sha256(data).hexdigest())
-    print("ARCH: ARM64 pattern scan")
+    elf = parse_elf(data)
+    if not elf:
+        print("ELF: not detected (APK container or unsupported input)")
+    elif "error" in elf:
+        print("ELF:", elf["error"])
+    else:
+        arch = {183: "AArch64/ARM64", 62: "x86-64"}.get(elf["machine"], f"machine {elf['machine']}")
+        print("ELF ARCH:", arch)
+        print("ELF BUILD ID:", elf["build_id"] or "not present in PT_NOTE")
+        print("ELF LOAD SEGMENTS:", len(elf["loads"]))
     print()
     for name, pattern in PATTERNS.items():
         hits = find_all(data, pattern)
-        print(f"{name}: " + (", ".join(f"0x{x:X}" for x in hits) if hits else "NO MATCH"))
+        if not hits:
+            print(f"{name}: NO MATCH")
+            continue
+        details = []
+        for x in hits:
+            va, flags = offset_to_va(x, elf["loads"]) if elf and "loads" in elf else (None, None)
+            if va is None:
+                details.append(f"file=0x{x:X} (no PT_LOAD mapping)")
+            else:
+                perms = "".join(c for bit, c in ((4, "R"), (2, "W"), (1, "X")) if flags & bit)
+                details.append(f"file=0x{x:X}->VA=0x{va:X} [{perms}]")
+        print(f"{name}: " + "; ".join(details))
     print()
     print("Send only this text report. Do NOT upload or share the APK/library.")
-    print("A match still needs validation against the exact game build before any hook is used.")
+    print("File offsets/ELF virtual addresses are leads, not validated hook targets.")
     return 0
 
 if __name__ == "__main__":
