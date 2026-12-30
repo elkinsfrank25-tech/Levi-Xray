@@ -184,11 +184,13 @@ def print_disassembly_context(data, loads, file_offset, radius=20):
 
 
 def main():
-    if len(sys.argv) != 2:
-        print("Usage: python scan_minecraft.py ~/levi-xray/arm64.apk")
+    callers_only = "--callers-only" in sys.argv
+    args = [arg for arg in sys.argv[1:] if arg != "--callers-only"]
+    if len(args) != 1:
+        print("Usage: python scan_minecraft.py arm64.apk [--callers-only]")
         return 2
     try:
-        data, source = read_binary(sys.argv[1])
+        data, source = read_binary(args[0])
     except Exception as e:
         print("ERROR:", e)
         return 1
@@ -205,7 +207,19 @@ def main():
         print("ELF ARCH:", arch)
         print("ELF BUILD ID:", elf["build_id"] or "not present in PT_NOTE")
         print("ELF LOAD SEGMENTS:", len(elf["loads"]))
+    if callers_only:
+        targets = (0xA013154, 0xA013BEC, 0xA0144C4, 0xA014DEC, 0xA015704, 0xA016008)
+        print("FAST MODE: indexing direct ARM64 BL callers only; signature scans and SHA256 skipped.")
+        caller_index = index_direct_callers(data, elf["loads"])
+        for target in targets:
+            callers = caller_index.get(target, [])
+            print(f"TARGET VA=0x{target:X} | Direct BL callers: {len(callers)}")
+            for _, pc, insn in callers[:30]:
+                print(f"  caller VA=0x{pc:X} instruction={insn:08X}")
+        print("These addresses are signature matches, not yet verified hook entries.")
+        return 0
     print()
+    caller_index = index_direct_callers(data, elf["loads"]) if elf and "loads" in elf and elf["machine"] == 183 else {}
     for name, pattern in PATTERNS.items():
         hits = find_all(data, pattern)
         if not hits:
