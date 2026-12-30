@@ -32,13 +32,35 @@ def read_binary(path):
 def find_all(data, pattern):
     tokens = pattern.split()
     values = [None if t == "?" else int(t, 16) for t in tokens]
+    # Search using the longest fixed-byte run first; this is much faster
+    # than checking every possible byte offset in a large game library.
+    runs = []
+    i = 0
+    while i < len(values):
+        if values[i] is None:
+            i += 1
+            continue
+        j = i
+        while j < len(values) and values[j] is not None:
+            j += 1
+        runs.append((j - i, i, bytes(values[i:j])))
+        i = j
+    if not runs:
+        return []
+    _, anchor_offset, anchor = max(runs)
     hits = []
+    pos = 0
     width = len(values)
-    for start in range(0, len(data) - width + 1):
-        if all(v is None or data[start+i] == v for i, v in enumerate(values)):
+    while len(hits) < 20:
+        found = data.find(anchor, pos)
+        if found < 0:
+            break
+        start = found - anchor_offset
+        pos = found + 1
+        if start < 0 or start + width > len(data):
+            continue
+        if all(v is None or data[start+k] == v for k, v in enumerate(values)):
             hits.append(start)
-            if len(hits) == 20:
-                break
     return hits
 
 def main():
