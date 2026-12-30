@@ -4,18 +4,18 @@
 
 #include <pl/Mod.hpp>
 
-namespace clange_me {
+namespace levi_xray {
 
-ClangeMeMod &ClangeMeMod::instance() {
-    static ClangeMeMod instance;
+LeviXrayMod &LeviXrayMod::instance() {
+    static LeviXrayMod instance;
     return instance;
 }
 
-ClangeMeMod::ClangeMeMod() : mSelf(*ll::mod::NativeMod::current()) {}
+LeviXrayMod::LeviXrayMod() : mSelf(*ll::mod::NativeMod::current()) {}
 
-bool ClangeMeMod::load() {
+bool LeviXrayMod::load() {
     auto &self = getSelf();
-    self.getLogger().debug("Loading...");
+    self.getLogger().debug("Loading Levi X-ray...");
 
     std::error_code ec;
     std::filesystem::create_directories(self.getDataDir(), ec);
@@ -34,7 +34,7 @@ bool ClangeMeMod::load() {
 
     mConfigFile.emplace();
     if (!mConfigFile->load()) {
-        self.getLogger().warn("Failed to load typed config");
+        self.getLogger().warn("Failed to load Levi X-ray config");
         return false;
     }
     mConfig = mConfigFile->value();
@@ -43,29 +43,22 @@ bool ClangeMeMod::load() {
     return true;
 }
 
-bool ClangeMeMod::enable() {
+bool LeviXrayMod::enable() {
     auto &self = getSelf();
-    self.getLogger().debug("Enabling...");
-    if (!mConfig.enabled) {
-        self.getLogger().info("clange_me is disabled by config");
-        return true;
-    }
-
-    self.getLogger().info("Config message: {}", mConfig.message);
+    self.getLogger().debug("Enabling Levi X-ray...");
+    self.getLogger().info("X-ray setting: {}", mConfig.enabled ? "enabled" : "disabled");
     return true;
 }
 
-bool ClangeMeMod::disable() {
-    getSelf().getLogger().debug("Disabling...");
-    // Undo enable-time state here.
+bool LeviXrayMod::disable() {
+    getSelf().getLogger().debug("Disabling Levi X-ray...");
     return true;
 }
 
-bool ClangeMeMod::unload() {
-    getSelf().getLogger().debug("Unloading...");
-    // Release load-time resources here.
+bool LeviXrayMod::unload() {
+    getSelf().getLogger().debug("Unloading Levi X-ray...");
     mConfigFile.reset();
     return true;
 }
 
-} // namespace clange_me
+} // namespace levi_xray
