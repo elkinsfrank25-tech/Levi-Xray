@@ -96,6 +96,26 @@ def offset_to_va(offset, loads):
             return p_vaddr + offset - p_offset, flags
     return None, None
 
+def find_direct_callers(data, loads, target_va):
+    """Find AArch64 BL instructions whose PC-relative target equals target_va."""
+    callers = []
+    for p_offset, p_vaddr, p_filesz, _, flags in loads:
+        if not (flags & 1):
+            continue
+        start = (p_offset + 3) & ~3
+        end = min(p_offset + p_filesz, len(data)) & ~3
+        for off in range(start, end, 4):
+            insn = struct.unpack_from("<I", data, off)[0]
+            if (insn & 0xFC000000) != 0x94000000:  # BL imm26
+                continue
+            imm26 = insn & 0x03FFFFFF
+            if imm26 & 0x02000000:
+                imm26 -= 0x04000000
+            pc = p_vaddr + (off - p_offset)
+            if pc + (imm26 << 2) == target_va:
+                callers.append((off, pc, insn))
+    return callers
+
 def main():
     if len(sys.argv) != 2:
         print("Usage: python scan_minecraft.py ~/levi-xray/arm64.apk")
@@ -148,6 +168,19 @@ def main():
                         label = f"VA=0x{addr:X}" if addr is not None else "VA=?"
                         print(f"  {marker} file=0x{off:X} {label}  {word:08X}")
         print(f"{name}: " + "; ".join(details))
+        if elf and "loads" in elf and elf["machine"] == 183:
+            # BlockGraphicsForBlock's reference signature intentionally points
+            # 32 bytes after its prologue; report its adjusted candidate entry.
+            candidate_vas = []
+            for x in hits:
+                va, _ = offset_to_va(x, elf["loads"])
+                if va is not None:
+                    candidate_vas.append(va - 32 if name == "BlockGraphicsForBlock" else va)
+            for target in candidate_vas:
+                callers = find_direct_callers(data, elf["loads"], target)
+                print(f"  Direct BL callers of candidate VA=0x{target:X}: {len(callers)}")
+                for off, pc, insn in callers[:30]:
+                    print(f"    caller file=0x{off:X} VA=0x{pc:X} instruction={insn:08X}")
     print()
     print("Send only this text report. Do NOT upload or share the APK/library.")
     print("File offsets/ELF virtual addresses are leads, not validated hook targets.")
