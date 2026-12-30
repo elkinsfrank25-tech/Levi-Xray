@@ -3,8 +3,14 @@
 #include <filesystem>
 
 #include <pl/Mod.hpp>
+#include <pl/ModMenu.hpp>
 
 namespace levi_xray {
+
+namespace {
+constexpr auto kModuleId = "levi_xray";
+constexpr auto kButtonId = "levi_xray_toggle";
+}
 
 LeviXrayMod &LeviXrayMod::instance() {
     static LeviXrayMod instance;
@@ -46,12 +52,55 @@ bool LeviXrayMod::load() {
 bool LeviXrayMod::enable() {
     auto &self = getSelf();
     self.getLogger().debug("Enabling Levi X-ray...");
-    self.getLogger().info("X-ray setting: {}", mConfig.enabled ? "enabled" : "disabled");
+
+    const bool moduleRegistered =
+        pl::modmenu::ModuleBuilder(kModuleId, "Levi X-ray")
+            .description("Levi X-ray controls")
+            .modId(self.getId())
+            .defaultEnabled(mConfig.enabled)
+            .onToggle([this](std::string_view, bool enabled) {
+                mConfig.enabled = enabled;
+                getSelf().getLogger().info("Levi X-ray module {}", enabled ? "enabled" : "disabled");
+            })
+            .registerModule();
+
+    const bool buttonRegistered =
+        pl::modmenu::ButtonBuilder(kButtonId, "Levi X-ray Toggle")
+            .moduleId(kModuleId)
+            .modId(self.getId())
+            .label("X-RAY")
+            .behavior(pl::modmenu::ButtonBehavior::Toggle)
+            .defaultVisible(true)
+            .onEvent([this](std::string_view, pl::modmenu::ButtonEvent event, float value) {
+                if (event != pl::modmenu::ButtonEvent::StateChanged) {
+                    return;
+                }
+                mConfig.enabled = value > 0.5f;
+                getSelf().getLogger().info("X-ray toggle changed to {}",
+                                           mConfig.enabled ? "ON" : "OFF");
+            })
+            .registerButton();
+
+    if (!moduleRegistered || !buttonRegistered) {
+        self.getLogger().error("Failed to register Levi X-ray HUD controls (module={}, button={})",
+                               moduleRegistered, buttonRegistered);
+        if (moduleRegistered) {
+            pl::modmenu::unregisterModule(kModuleId);
+        }
+        if (buttonRegistered) {
+            pl::modmenu::unregisterButton(kButtonId);
+        }
+        return false;
+    }
+
+    self.getLogger().info("Levi X-ray HUD toggle registered");
     return true;
 }
 
 bool LeviXrayMod::disable() {
     getSelf().getLogger().debug("Disabling Levi X-ray...");
+    pl::modmenu::unregisterButton(kButtonId);
+    pl::modmenu::unregisterModule(kModuleId);
     return true;
 }
 
