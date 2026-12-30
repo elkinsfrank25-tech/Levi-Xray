@@ -131,7 +131,22 @@ def main():
                 details.append(f"file=0x{x:X} (no PT_LOAD mapping)")
             else:
                 perms = "".join(c for bit, c in ((4, "R"), (2, "W"), (1, "X")) if flags & bit)
-                details.append(f"file=0x{x:X}->VA=0x{va:X} [{perms}]")
+                aligned = "aligned" if x % 4 == 0 else "NOT_4_BYTE_ALIGNED"
+                details.append(f"file=0x{x:X}->VA=0x{va:X} [{perms}; {aligned}]")
+                if elf["machine"] == 183 and flags & 1:
+                    # ARM64 instructions are fixed-width 4-byte words. Print a small
+                    # local window for offline review; this does not claim to disassemble.
+                    start = max(0, x - 32)
+                    start += (x - start) % 4
+                    end = min(len(data), x + 80)
+                    end -= (end - start) % 4
+                    print(f"  ARM64 WORDS around file offset 0x{x:X} (raw little-endian words):")
+                    for off in range(start, end, 4):
+                        word = struct.unpack_from("<I", data, off)[0]
+                        marker = ">>" if off == x else "  "
+                        addr, _ = offset_to_va(off, elf["loads"])
+                        label = f"VA=0x{addr:X}" if addr is not None else "VA=?"
+                        print(f"  {marker} file=0x{off:X} {label}  {word:08X}")
         print(f"{name}: " + "; ".join(details))
     print()
     print("Send only this text report. Do NOT upload or share the APK/library.")
