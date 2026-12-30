@@ -22,6 +22,8 @@ class LeviXrayMod {
     bool unload();
 
   private:
+    void setEnabled(bool enabled);
+    void saveConfig();
     ll::mod::NativeMod &mSelf;
     ModConfig mConfig;
     std::optional<pl::config::ConfigFile<ModConfig>> mConfigFile;
