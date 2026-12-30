@@ -59,7 +59,7 @@ bool LeviXrayMod::enable() {
             .modId(self.getId())
             .defaultEnabled(mConfig.enabled)
             .onToggle([this](std::string_view, bool enabled) {
-                mConfig.enabled = enabled;
+                setEnabled(enabled);
                 getSelf().getLogger().info("Levi X-ray module {}", enabled ? "enabled" : "disabled");
             })
             .registerModule();
@@ -75,7 +75,7 @@ bool LeviXrayMod::enable() {
                 if (event != pl::modmenu::ButtonEvent::StateChanged) {
                     return;
                 }
-                mConfig.enabled = value > 0.5f;
+                setEnabled(value > 0.5f);
                 getSelf().getLogger().info("X-ray toggle changed to {}",
                                            mConfig.enabled ? "ON" : "OFF");
             })
@@ -99,6 +99,7 @@ bool LeviXrayMod::enable() {
 
 bool LeviXrayMod::disable() {
     getSelf().getLogger().debug("Disabling Levi X-ray...");
+    saveConfig();
     pl::modmenu::unregisterButton(kButtonId);
     pl::modmenu::unregisterModule(kModuleId);
     return true;
@@ -106,8 +107,22 @@ bool LeviXrayMod::disable() {
 
 bool LeviXrayMod::unload() {
     getSelf().getLogger().debug("Unloading Levi X-ray...");
+    saveConfig();
     mConfigFile.reset();
     return true;
+}
+
+void LeviXrayMod::setEnabled(bool enabled) {
+    mConfig.enabled = enabled;
+    saveConfig();
+}
+
+void LeviXrayMod::saveConfig() {
+    if (!mConfigFile)
+        return;
+    mConfigFile->value() = mConfig;
+    if (!mConfigFile->save())
+        getSelf().getLogger().warn("Failed to save Levi X-ray config");
 }
 
 } // namespace levi_xray
